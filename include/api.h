@@ -1,3 +1,7 @@
+#include <Arduino.h>
+#include <SPIFFS.h>
+#include <ArduinoJson.h>
+
 void apiTX(String apiBIN, int apipulsewidth, int apidatainterval, int wait) {
   wg.pause();
   digitalWrite(DATA0, HIGH);
@@ -29,15 +33,15 @@ void apiTX(String apiBIN, int apipulsewidth, int apidatainterval, int wait) {
 }
 
 void apiinfo(int prettify) {
+  // FSInfo fs_info;
+  // SPIFFS.info(fs_info);
 
-  FSInfo fs_info;
-  SPIFFS.info(fs_info);
   String total;
-  total=fs_info.totalBytes;
+  total = SPIFFS.totalBytes();
   String used;
-  used=fs_info.usedBytes;
+  used = SPIFFS.usedBytes();
   String freespace;
-  freespace=fs_info.totalBytes-fs_info.usedBytes;
+  freespace = SPIFFS.totalBytes() - SPIFFS.usedBytes();
   
   const size_t bufferSize = JSON_ARRAY_SIZE(5) + JSON_OBJECT_SIZE(3);
   DynamicJsonBuffer jsonAPIbuffer(bufferSize);
@@ -65,17 +69,14 @@ void apiinfo(int prettify) {
 }
 
 void apilistlogs(int prettify) {
-  Dir dir = SPIFFS.openDir("/");
+  File dir = SPIFFS.open("/");
   String FileList = "";
   int logcount=0;
   
-  while (dir.next()) {
-    File f = dir.openFile("r");
-    String FileName = dir.fileName();
-    if((!FileName.startsWith("/payloads/"))&&(!FileName.startsWith("/esploit.json"))&&(!FileName.startsWith("/esportal.json"))&&(!FileName.startsWith("/esprfidtool.json"))&&(!FileName.startsWith("/config.json"))) {
+  while (String fileName = dir.getNextFileName()) {
+    if((!fileName.startsWith("/payloads/"))&&(!fileName.startsWith("/esploit.json"))&&(!fileName.startsWith("/esportal.json"))&&(!fileName.startsWith("/esprfidtool.json"))&&(!fileName.startsWith("/config.json"))) {
       logcount++;
     }
-    f.close();
   }
   
   const size_t bufferSize = JSON_ARRAY_SIZE(5) + JSON_OBJECT_SIZE(1);
@@ -88,17 +89,14 @@ void apilistlogs(int prettify) {
   apilog["Log Count"] = logcount;
 
   int currentlog=0;
-  Dir dir2ndrun = SPIFFS.openDir("/");
-  while (dir2ndrun.next()) {
-    File f = dir2ndrun.openFile("r");
-    String FileName = dir2ndrun.fileName();
+  File dir2ndrun = SPIFFS.open("/");
+  while (String FileName = dir2ndrun.getNextFileName()) {
     if ((!FileName.startsWith("/payloads/"))&&(!FileName.startsWith("/esploit.json"))&&(!FileName.startsWith("/esportal.json"))&&(!FileName.startsWith("/esprfidtool.json"))&&(!FileName.startsWith("/config.json"))) {
       currentlog++;
       FileName.remove(0,1);
       JsonObject& apilistlogs = apilog.createNestedObject(String(currentlog));
       apilistlogs["File Name"]=FileName;
     }
-    f.close();
   }
 
   String API_Response="";

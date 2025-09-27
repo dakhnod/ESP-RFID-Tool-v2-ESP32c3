@@ -34,32 +34,34 @@
     esp8266-bordmanager version: 2.4.0
     ArduinoJson: 5.13.5
 */
+#include <Arduino.h>
 #include "HelpText.h"
 #include "License.h"
 #include "version.h"
 #include "strrev.h"
 #include "aba2str.h"
-#include <ESP8266WiFi.h>
+#include <WiFi.h>
 #include <WiFiClient.h>
 #include <ESP8266WebServer.h>
-#include <ESP8266HTTPClient.h>
-#include <ESP8266httpUpdate.h>
-#include <ESP8266HTTPUpdateServer.h>
-#include <ESP8266mDNS.h>
+// #include <ESP8266HTTPClient.h>
+// #include <ESP8266httpUpdate.h>
+// #include <ESP8266HTTPUpdateServer.h>
+// #include <ESP8266mDNS.h>
 #include <FS.h>
 #include <ArduinoJson.h> // ArduinoJson library 5.11.0 by Benoit Blanchon https://github.com/bblanchon/ArduinoJson
-#include <ESP8266FtpServer.h> // https://github.com/exploitagency/esp8266FTPServer/tree/feature/bbx10_speedup
+// #include <ESP8266FtpServer.h> // https://github.com/exploitagency/esp8266FTPServer/tree/feature/bbx10_speedup
 #include <DNSServer.h>
-#include <ESP8266mDNS.h>
+// #include <ESP8266mDNS.h>
 #include "hexmagic.h"
 #include "css.h"
+#include <SPIFFS.h>
 
-#define DATA0 14 //D5 green
-#define DATA1 12 //D6 white
-#define DATA0_MOS 16 //D0 for v2-Board MOSFET data0 line green
-#define DATA1_MOS 5 //D1 for v2-Board MOSFET data1 line white
+#define DATA0 0 //D5 green
+#define DATA1 1 //D6 white
+#define DATA0_MOS 2 //D0 for v2-Board MOSFET data0 line green
+#define DATA1_MOS 3 //D1 for v2-Board MOSFET data1 line white
 
-#define LED_BUILTIN 2
+#define LED_BUILTIN 8
 #define RESTORE_DEFAULTS_PIN 4 //GPIO 4
 int jumperState = 0; //For restoring default settings
 #include "WiegandNG.h" //https://github.com/jpliew/Wiegand-NG-Multi-Bit-Wiegand-Library-for-Arduino
@@ -67,12 +69,12 @@ int jumperState = 0; //For restoring default settings
 // Port for web server
 ESP8266WebServer server(80);
 ESP8266WebServer httpServer(1337);
-ESP8266HTTPUpdateServer httpUpdater;
-FtpServer ftpSrv;
+// ESP8266HTTPUpdateServer httpUpdater;
+// FtpServer ftpSrv;
 const byte DNS_PORT = 53;
 DNSServer dnsServer;
 
-HTTPClient http;
+// HTTPClient http;
 
 const char* update_path = "/update";
 int accesspointmode;
@@ -105,6 +107,10 @@ String pinHTML;
 String dataCONVERSION="";
 
 WiegandNG wg;
+
+void handleSubmitSettings();
+bool saveConfig();
+bool loadConfig();
 
 void LogWiegand(WiegandNG &tempwg) {
   volatile unsigned char *buffer=tempwg.getRawData();
@@ -1029,20 +1035,19 @@ String webString;
 void ListLogs(){
   String directory;
   directory="/";
-  FSInfo fs_info;
-  SPIFFS.info(fs_info);
   String total;
-  total=fs_info.totalBytes;
+  total = SPIFFS.totalBytes();
   String used;
-  used=fs_info.usedBytes;
+  used = SPIFFS.usedBytes();
   String freespace;
-  freespace=fs_info.totalBytes-fs_info.usedBytes;
-  Dir dir = SPIFFS.openDir(directory);
-     String FileList = String()+F("<!DOCTYPE HTML><html>")+css("ESP-RFID-Tool-v2 - Logs")+"<body><button onclick=\"window.location.href='/'\"><- BACK TO INDEX</button><br><br><table border='1'><tr><td><b>Display File Contents</b></td><td><b>Size in Bytes</b></td><td><b>Download File</b></td><td><b>Delete File</b></td></tr>";
-  while (dir.next()) {
-    String FileName = dir.fileName();
-    File f = dir.openFile("r");
+  freespace = SPIFFS.totalBytes() - SPIFFS.usedBytes();
+  File dir = SPIFFS.open(directory);
+  
+  String FileList = String()+F("<!DOCTYPE HTML><html>")+css("ESP-RFID-Tool-v2 - Logs")+"<body><button onclick=\"window.location.href='/'\"><- BACK TO INDEX</button><br><br><table border='1'><tr><td><b>Display File Contents</b></td><td><b>Size in Bytes</b></td><td><b>Download File</b></td><td><b>Delete File</b></td></tr>";
+  
+  while (String FileName = dir.getNextFileName()) {
     FileList += " ";
+    File f = SPIFFS.open(FileName);
     if((!FileName.startsWith("/payloads/"))&&(!FileName.startsWith("/esploit.json"))&&(!FileName.startsWith("/esportal.json"))&&(!FileName.startsWith("/esprfidtool.json"))&&(!FileName.startsWith("/config.json"))) FileList += "<tr><td><a href=\"/viewlog?payload="+FileName+"\">"+FileName+"</a></td>"+"<td>"+f.size()+"</td><td><a href=\""+FileName+"\"><button>Download File</button></td><td><a href=\"/deletelog?payload="+FileName+"\"><button>Delete File</button></td></tr>";
     f.close();
   }
@@ -1153,6 +1158,7 @@ void ViewLog(){
 // Start Networking
 void setup() {
   Serial.begin(9600);
+  pinMode(LED_BUILTIN, OUTPUT);
   Serial.println(F("....."));
   Serial.println(String()+F("ESP-RFID-Tool v")+version);
   //SPIFFS.format();
@@ -1237,18 +1243,16 @@ void setup() {
     int FreeHeap = ESP.getFreeHeap();
     unsigned long uptime = millis();
     uptime = uptime / 1000 / 60;
-    uint32_t chipID = ESP.getChipId();
+    uint32_t chipID = ESP.getEfuseMac();
     uint32_t flashSize = ESP.getFlashChipSize(); //bytes
     const char* sdkVersion = ESP.getSdkVersion();
     
-    FSInfo fs_info;
-    SPIFFS.info(fs_info);
     String total;
-    total=fs_info.totalBytes;
+    total=SPIFFS.totalBytes();
     String used;
-    used=fs_info.usedBytes;
+    used=SPIFFS.usedBytes();
     String freespace;
-    freespace=fs_info.totalBytes-fs_info.usedBytes;
+    freespace=SPIFFS.totalBytes() - SPIFFS.usedBytes();
      
     server.send(200, "text/html", String()+F(
         "<!DOCTYPE HTML>"
@@ -2123,15 +2127,15 @@ void setup() {
 
 //  Serial.println("Web Server Started");
 
-  MDNS.begin("ESP");
+  // MDNS.begin("ESP");
 
-  httpUpdater.setup(&httpServer, update_path, update_username, update_password);
+  // httpUpdater.setup(&httpServer, update_path, update_username, update_password);
   httpServer.begin();
 
-  MDNS.addService("http", "tcp", 1337);
+  // MDNS.addService("http", "tcp", 1337);
   
   if (ftpenabled==1){
-    ftpSrv.begin(String(ftp_username),String(ftp_password));
+    // ftpSrv.begin(String(ftp_username),String(ftp_password));
   }
 
 //Start RFID Reader
@@ -2153,7 +2157,7 @@ void setup() {
 void loop()
 {
   if (ftpenabled==1){
-    ftpSrv.handleFTP();
+    // ftpSrv.handleFTP();
   }
   server.handleClient();
   httpServer.handleClient();
